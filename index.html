@@ -196,6 +196,8 @@ details.cats > summary{padding:12px 16px;min-height:48px;display:flex;align-item
 .install-steps{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:6px}
 .install-steps li{padding-left:2px}
 .install-note{margin:0;color:var(--muted);font-size:14px}
+.sync-box{display:flex;flex-direction:column;gap:10px}
+.sync-box[hidden]{display:none}
 @media (max-width:720px){
   body{padding-block:14px calc(92px + env(safe-area-inset-bottom,0px))}
   h1{font-size:25px}
@@ -231,6 +233,7 @@ details.cats > summary{padding:12px 16px;min-height:48px;display:flex;align-item
       <button id="importBtn" class="btn btn-ghost" type="button" hidden>Import Excel</button>
       <input id="importFile" type="file" hidden>
       <button id="exportBtn" class="btn btn-ghost" type="button">Download Excel</button>
+      <button id="syncBtn" class="btn btn-ghost" type="button" hidden>Group Sync</button>
     </div>
   </header>
 
@@ -242,6 +245,7 @@ details.cats > summary{padding:12px 16px;min-height:48px;display:flex;align-item
 
   <div id="banner" class="banner" hidden></div>
   <div id="excelBar" class="banner" hidden></div>
+  <div id="syncBar" class="banner" hidden></div>
 
   <main>
     <!-- Page 1: add or edit -->
@@ -444,6 +448,28 @@ details.cats > summary{padding:12px 16px;min-height:48px;display:flex;align-item
     </section>
   </main>
 
+  <details class="cats" id="syncPanel" hidden>
+    <summary>Group sync: share houses between devices</summary>
+    <div class="cats-body">
+      <p>Everyone who connects the same group link sees the same houses. Add, edit or remove a house on one device and it changes on all of them. Different groups (for example your own devices, or the 9 Town team) use different links and never see each other’s houses.</p>
+      <div id="syncOffBox" class="sync-box">
+        <label class="lbl" for="syncUrl">Group link</label>
+        <input id="syncUrl" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://script.google.com/macros/s/…/exec">
+        <div><button id="syncConnectBtn" class="btn btn-primary" type="button">Connect</button></div>
+        <p class="install-note">Paste the link of your group once. Anyone who has the link can see and change that group’s houses, so share it only with people you trust.</p>
+      </div>
+      <div id="syncOnBox" class="sync-box" hidden>
+        <p id="syncStatus" class="strong" style="margin:0"></p>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button id="syncNowBtn" class="btn btn-primary" type="button">Sync now</button>
+          <button id="syncCopyBtn" class="btn btn-ghost" type="button">Copy group link</button>
+          <button id="syncOffBtn" class="btn btn-ghost" type="button">Disconnect</button>
+        </div>
+        <p class="install-note">Disconnecting keeps the houses on this device. They just stop updating from the group.</p>
+      </div>
+    </div>
+  </details>
+
   <details class="cats" id="installHelp">
     <summary>Install this app on your phone or computer</summary>
     <div class="cats-body">
@@ -477,7 +503,7 @@ details.cats > summary{padding:12px 16px;min-height:48px;display:flex;align-item
   </details>
 
   <p class="foot" id="storageNote"></p>
-  <p class="foot" id="verNote">Property Desk · version 13 · <button id="updateBtn" class="btn btn-small" type="button">Update app</button></p>
+  <p class="foot" id="verNote">Property Desk · version 14 · <button id="updateBtn" class="btn btn-small" type="button">Update app</button></p>
 </div>
 <div id="toast" class="toast" role="status" hidden></div>
 
@@ -764,6 +790,10 @@ const LS_NEEDS = 'gharRegister.v3.needsWrite', LS_SYNCED = 'gharRegister.v3.sync
 const lsGet = k => { try { return localStorage.getItem(k); } catch (e) { return null; } };
 const lsSet = (k, v) => { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (e) {} };
 const XL = {handle: null, state: 'none', msg: '', last: null, busy: false, again: false, mod: null, persisted: true};
+const SYK = {url: 'gharRegister.v3.sync.url', since: 'gharRegister.v3.sync.since', snap: 'gharRegister.v3.sync.snap', opts: 'gharRegister.v3.sync.opts', joined: 'gharRegister.v3.sync.joined'};
+const SY = {url: lsGet(SYK.url) || '', since: Number(lsGet(SYK.since)) || 0, snap: {}, optsSig: lsGet(SYK.opts) || '', joined: lsGet(SYK.joined) === '1',
+  busy: false, again: false, timer: null, state: 'off', msg: '', last: null};
+try { SY.snap = JSON.parse(lsGet(SYK.snap) || '{}') || {}; } catch (e) { SY.snap = {}; }
 let CAN_PICK = false, CAN_SAVE = false;
 try {
   const top = window.self === window.top;
@@ -994,7 +1024,7 @@ const clock = d => d.toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'}
 function setXl(state, msg){
   XL.state = state; XL.msg = msg || '';
   const bar = $('excelBar'), btn = $('connectExcelBtn');
-  if (mode !== 'local'){ bar.hidden = true; btn.hidden = true; $('importBtn').hidden = true; return; }
+  if (mode !== 'local' || SY.url){ bar.hidden = true; btn.hidden = true; $('importBtn').hidden = mode !== 'local'; return; }
   $('importBtn').hidden = false;
   btn.hidden = !CAN_PICK;
   btn.disabled = state === 'busy';
@@ -1151,7 +1181,7 @@ function onExcelBtn(){
   else connectViaOpen();
 }
 async function restoreExcelConnection(){
-  if (!CAN_PICK) return;
+  if (!CAN_PICK || SY.url) return;
   let hdl = null;
   try { hdl = await readExcelHandle(); } catch (e) { console.warn('Could not read the saved Excel file', e); }
   if (!hdl){ setXl('none'); return; }
@@ -1240,7 +1270,7 @@ async function importExcel(file){
     const map = new Map(have); changes.forEach(e => map.set(e.id, e));
     entries = Array.from(map.values());
     lsSet(LS_NEEDS, '1'); changes.forEach(e => markPend(e.id, e));
-    persistLocal(); renderAll(); setBanner('');
+    persistLocal(); renderAll(); setBanner(''); syncSoon();
     await writeConnectedExcel();
     toast('Imported ' + changes.length + ' houses (' + added + ' new)' + excelNote());
   } catch (err){ console.error(err); setBanner(xlFriendly(err) + detail(err), 'error'); }
@@ -1270,17 +1300,17 @@ const api = {
     else {
       const e = normDoc(id, body), i = entries.findIndex(x => x.id === id);
       if (i >= 0) entries[i] = e; else entries.push(e);
-      lsSet(LS_NEEDS, '1'); markPend(id, e); persistLocal(); renderAll(); await writeConnectedExcel();
+      lsSet(LS_NEEDS, '1'); markPend(id, e); persistLocal(); renderAll(); syncSoon(); await writeConnectedExcel();
     }
   },
   async remove(id){
     if (mode === 'db') await DB.doc('houses/' + id).delete();
-    else { entries = entries.filter(x => x.id !== id); lsSet(LS_NEEDS, '1'); markPend(id, null); persistLocal(); renderAll(); await writeConnectedExcel(); }
+    else { entries = entries.filter(x => x.id !== id); lsSet(LS_NEEDS, '1'); markPend(id, null); persistLocal(); renderAll(); syncSoon(); await writeConnectedExcel(); }
   },
   saveOpts(o){
     opts = o;
     renderAll();
-    if (mode !== 'db'){ persistLocal(); return Promise.resolve(); }
+    if (mode !== 'db'){ persistLocal(); syncSoon(); return Promise.resolve(); }
     optsQueue = optsQueue.then(() => DB.doc('settings/options').set({blocks: o.blocks, props: o.props, phases: o.phases, designs: o.designs})).catch(fail);
     return optsQueue;
   }
@@ -1291,7 +1321,10 @@ function startLocal(){
   loadLocal();
   setBanner('');
   setXl('none');
+  $('syncBtn').hidden = false; $('syncPanel').hidden = false;
+  setSyncState(SY.url ? 'ok' : 'off');
   renderAll();
+  if (SY.url) syncSoon(200);
 }
 function startDb(){
   mode = 'db';
@@ -1314,6 +1347,227 @@ function startDb(){
   }, () => {});
   renderAll();
 }
+
+/* ---------- group sync: one Google Sheet per group of people ---------- */
+/* Every house keeps a short fingerprint of the version the group already has (SY.snap).
+   A house whose fingerprint differs from that, or that is gone, is waiting to be sent. */
+function cyrb53(s){
+  let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
+  for (let i = 0; i < s.length; i++){ const ch = s.charCodeAt(i); h1 = Math.imul(h1 ^ ch, 2654435761); h2 = Math.imul(h2 ^ ch, 1597334677); }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);
+}
+function stable(v){
+  if (Array.isArray(v)) return '[' + v.map(stable).join(',') + ']';
+  if (v && typeof v === 'object') return '{' + Object.keys(v).filter(k => v[k] !== undefined && v[k] !== null).sort().map(k => JSON.stringify(k) + ':' + stable(v[k])).join(',') + '}';
+  return JSON.stringify(v === undefined ? null : v);
+}
+const sigE = e => cyrb53(stable(Object.assign({}, e, {id: undefined})));
+const sigOpts = o => cyrb53(stable({blocks: o.blocks, props: o.props, phases: o.phases, designs: o.designs}));
+function mergeOpts(a, b){
+  const u = (x, y) => x.concat(y.filter(v => !x.includes(v)));
+  return {blocks: u(a.blocks, b.blocks), props: u(a.props, b.props), phases: u(a.phases, b.phases), designs: u(a.designs, b.designs)};
+}
+function sortKeyOf(e){
+  const pad = (n, w) => String(n).padStart(w, '0');
+  const pi = !e.phase ? 99 : (PH.indexOf(e.phase) < 0 ? PH.length : PH.indexOf(e.phase)), bi = BK.indexOf(e.block);
+  const no = houseNorm(e.houseNo).split('/').map(p => /^\d+$/.test(p) ? 'a' + pad(p, 9) : 'b' + p).join('/');
+  return pad(pi, 2) + '|' + pad(bi < 0 ? BK.length : bi, 3) + '|' + String(e.block || '') + '|' + no;
+}
+function saveSync(){
+  if (!SY.url){ Object.keys(SYK).forEach(k => lsSet(SYK[k], null)); return; }
+  lsSet(SYK.url, SY.url); lsSet(SYK.since, String(SY.since)); lsSet(SYK.snap, JSON.stringify(SY.snap));
+  lsSet(SYK.opts, SY.optsSig); lsSet(SYK.joined, SY.joined ? '1' : null);
+}
+function syncDiff(){
+  const up = [], del = [], seen = new Set();
+  entries.forEach(e => { seen.add(e.id); const s = sigE(e); if (SY.snap[e.id] !== s) up.push({e, sig: s}); });
+  Object.keys(SY.snap).forEach(id => { if (!seen.has(id)) del.push(id); });
+  return {up, del};
+}
+function syncHasPending(){ const d = syncDiff(); return d.up.length > 0 || d.del.length > 0 || sigOpts(opts) !== SY.optsSig; }
+
+function setSyncState(state, msg){
+  SY.state = state; SY.msg = msg || '';
+  const bar = $('syncBar'), on = !!SY.url;
+  $('syncOffBox').hidden = on; $('syncOnBox').hidden = !on;
+  $('syncBtn').textContent = on ? 'Group Sync: On' : 'Group Sync';
+  if (!on){ bar.hidden = true; return; }
+  let text, kind = '';
+  if (state === 'busy') text = msg || 'Syncing with the group…';
+  else if (state === 'offline'){ text = 'No internet right now. Your changes are saved on this device and will go to the group as soon as you are online.'; kind = 'warn'; }
+  else if (state === 'error'){ text = msg; kind = 'error'; }
+  else { text = 'Group sync is on' + (SY.last ? ' · updated ' + clock(SY.last) : ''); kind = 'ok'; }
+  bar.className = 'banner ' + kind; bar.hidden = false;
+  bar.replaceChildren(h('span', {text}), h('span', {class: 'sp'}),
+    h('button', {class: 'btn btn-small', type: 'button', onclick: () => syncNow(true), disabled: state === 'busy', text: 'Sync now'}));
+  $('syncStatus').textContent = text;
+  $('syncNowBtn').disabled = state === 'busy';
+}
+
+async function syncCall(body, probeUrl){
+  const base = probeUrl || SY.url, ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 60000);
+  let res;
+  try {
+    res = await fetch(base, {method: 'POST', headers: {'Content-Type': 'text/plain;charset=utf-8'}, body: JSON.stringify(body), signal: ctl.signal, redirect: 'follow', cache: 'no-store'});
+  } catch (e){ throw Object.assign(new Error(ctl.signal.aborted ? 'it took too long' : 'no connection'), {name: 'SyncNet'}); }
+  finally { clearTimeout(t); }
+  if (!probeUrl && base !== SY.url) throw Object.assign(new Error('stopped'), {name: 'SyncStop'});
+  let data = null;
+  try { data = await res.json(); } catch (e){}
+  if (!data) throw Object.assign(new Error('The link did not answer properly. Check that it is the link ending in /exec and that “Who has access” is set to Anyone.'), {name: 'SyncLink'});
+  if (data.ok !== true) throw Object.assign(new Error(data.error || 'The group sheet reported a problem.'), {name: 'SyncServer'});
+  return data;
+}
+
+/* first time on this device: combine what is here with what the group already has */
+async function syncJoin(){
+  const r = await syncCall({op: 'pull', since: 0});
+  const remote = new Map(), tomb = new Set();
+  (r.items || []).forEach(it => { if (it.deleted) tomb.add(it.id); else if (it.e) remote.set(it.id, normDoc(it.id, it.e)); });
+  const local = new Map(entries.map(e => [e.id, e]));
+  const conflicts = new Set();
+  remote.forEach((re, id) => { const le = local.get(id); if (le && sigE(le) !== sigE(re)) conflicts.add(id); });
+  let useRemote = true;
+  if (conflicts.size) useRemote = confirm(conflicts.size + (conflicts.size === 1 ? ' house is' : ' houses are') + ' already in the group with different details than on this device.\n\nOK = use the group’s version (recommended)\nCancel = use this device’s version');
+  const merged = new Map(local);
+  let dropped = 0;
+  tomb.forEach(id => { if (merged.has(id) && !remote.has(id)){ merged.delete(id); dropped++; } });
+  remote.forEach((re, id) => { if (!merged.has(id) || (useRemote && conflicts.has(id))) merged.set(id, re); });
+  SY.snap = {};
+  remote.forEach((re, id) => { const s = sigE(re); if (sigE(merged.get(id)) === s) SY.snap[id] = s; });
+  if (r.settings){
+    const ro = readOpts(r.settings), custom = sigOpts(opts) !== sigOpts(readOpts(null));
+    opts = custom ? mergeOpts(ro, opts) : ro;
+    SY.optsSig = sigOpts(ro);
+  } else SY.optsSig = '';
+  entries = Array.from(merged.values());
+  persistLocal(); renderAll();
+  SY.since = r.now || 0; SY.joined = true; saveSync();
+  const fromGroup = Array.from(remote.keys()).filter(id => !local.has(id)).length;
+  toast('Connected. ' + fromGroup + ' houses came from the group' + (dropped ? ', ' + dropped + ' removed here because they were removed in the group' : '') + '.');
+}
+
+async function syncPush(){
+  const {up, del} = syncDiff();
+  const optsDirty = sigOpts(opts) !== SY.optsSig, optsNow = clone(opts), optsSigNow = sigOpts(opts);
+  if (!up.length && !del.length && !optsDirty) return;
+  const items = up.map(u => { const body = Object.assign({}, u.e); delete body.id; return {id: u.e.id, e: body, row: excelRow(u.e), sortKey: sortKeyOf(u.e), sig: u.sig}; })
+    .concat(del.map(id => ({id, deleted: true})));
+  const STEP = 250;
+  for (let i = 0; i === 0 || i < items.length; i += STEP){
+    const chunk = items.slice(i, i + STEP), last = i + STEP >= items.length;
+    const req = {op: 'push', items: chunk.map(it => { const c = Object.assign({}, it); delete c.sig; return c; })};
+    if (optsDirty && last) req.settings = optsNow;
+    await syncCall(req);
+    chunk.forEach(it => { if (it.deleted) delete SY.snap[it.id]; else SY.snap[it.id] = it.sig; });
+    if (req.settings) SY.optsSig = optsSigNow;
+    saveSync();
+  }
+}
+
+async function syncPull(){
+  const r = await syncCall({op: 'pull', since: SY.since});
+  let added = 0, changed = 0, removed = 0, lists = false;
+  if (r.items && r.items.length){
+    const local = new Map(entries.map(e => [e.id, e]));
+    r.items.forEach(it => {
+      const le = local.get(it.id);
+      const waiting = le ? SY.snap[it.id] !== sigE(le) : (it.id in SY.snap);   /* a change made here that is not sent yet wins */
+      if (waiting) return;
+      if (it.deleted){ if (le){ local.delete(it.id); removed++; } delete SY.snap[it.id]; }
+      else if (it.e){
+        const ne = normDoc(it.id, it.e), ns = sigE(ne);
+        if (!le){ local.set(it.id, ne); added++; } else if (sigE(le) !== ns){ local.set(it.id, ne); changed++; }
+        SY.snap[it.id] = ns;
+      }
+    });
+    if (added || changed || removed){ entries = Array.from(local.values()); persistLocal(); renderAll(); }
+  }
+  if (r.settings){
+    const ro = readOpts(r.settings), rs = sigOpts(ro);
+    if (sigOpts(opts) === SY.optsSig && rs !== SY.optsSig){ opts = ro; persistLocal(); renderAll(); lists = true; }
+    if (sigOpts(opts) === SY.optsSig || lists) SY.optsSig = rs;
+  }
+  SY.since = r.now || SY.since; saveSync();
+  if (added || changed || removed || lists){
+    const parts = [added && added + ' new', changed && changed + ' changed', removed && removed + ' removed'].filter(Boolean);
+    toast('Updated from the group' + (parts.length ? ': ' + parts.join(', ') : '') + '.');
+  }
+}
+
+function syncSoon(ms){
+  if (!SY.url || mode !== 'local') return;
+  clearTimeout(SY.timer); SY.timer = setTimeout(() => syncNow(false), ms == null ? 1200 : ms);
+}
+async function syncNow(manual){
+  if (!SY.url || mode !== 'local') return;
+  if (SY.busy){ SY.again = true; return; }
+  SY.busy = true; SY.again = false; clearTimeout(SY.timer);
+  try {
+    if (!SY.joined || manual === true || syncHasPending()) setSyncState('busy', SY.joined ? 'Syncing with the group…' : 'Connecting to the group…');
+    if (!SY.joined) await syncJoin();
+    await syncPush();
+    await syncPull();
+    SY.last = new Date(); setSyncState('ok');
+  } catch (err){
+    if (err && err.name === 'SyncStop') return;
+    console.warn('Sync failed', err);
+    if (err && err.name === 'SyncNet') setSyncState(navigator.onLine === false ? 'offline' : 'error', 'Cannot reach the group right now (' + err.message + '). Your changes are safe on this device and will be sent when it works again.');
+    else setSyncState('error', 'Sync problem: ' + (err && err.message ? err.message : 'unknown') + ' Your changes are safe on this device.');
+  } finally {
+    SY.busy = false;
+    if (SY.again){ SY.again = false; syncSoon(300); }
+  }
+}
+
+const SYNC_URL_OK = /^https:\/\/script\.google\.com\/(?:a\/)?macros\/(?:[^\/]+\/)?s\/[\w-]+\/exec$|^http:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?\/\S*$/;
+async function syncConnect(){
+  const btn = $('syncConnectBtn');
+  if (btn.disabled) return;
+  const u = $('syncUrl').value.trim().split(/[?#]/)[0];
+  if (!u){ toast('Paste the group link first.'); return; }
+  if (/\/dev$/.test(u)){ toast('That is the test link. Use the link that ends with /exec.'); return; }
+  if (!SYNC_URL_OK.test(u)){ toast('That does not look like a group link. It starts with https://script.google.com/ and ends with /exec.'); return; }
+  btn.disabled = true; btn.textContent = 'Checking…';
+  try { await syncCall({op: 'ping'}, u); }
+  catch (err){
+    btn.disabled = false; btn.textContent = 'Connect';
+    toast(err.name === 'SyncNet' ? 'Could not reach that link. Check the internet, then check the link was copied fully and “Who has access” is Anyone.' : err.message);
+    return;
+  }
+  btn.disabled = false; btn.textContent = 'Connect';
+  Object.assign(SY, {url: u, since: 0, snap: {}, optsSig: '', joined: false, last: null});
+  saveSync();
+  if (XL.handle){ XL.handle = null; XL.fresh = false; }
+  XL.state = 'none'; setXl('none'); setBanner('');
+  $('syncUrl').value = '';
+  $('syncPanel').open = false;
+  setSyncState('busy', 'Connecting to the group…');
+  await syncNow(true);
+}
+async function syncDisconnect(){
+  if (!confirm('Disconnect from the group?\n\nThe houses stay on this device, but they will no longer update from the group and your new changes will not be sent.')) return;
+  clearTimeout(SY.timer);
+  Object.assign(SY, {url: '', since: 0, snap: {}, optsSig: '', joined: false, last: null});
+  saveSync(); setSyncState('off'); renderAll(); setXl('none');
+  restoreExcelConnection();
+  toast('Disconnected from the group.');
+}
+$('syncBtn').addEventListener('click', () => { const p = $('syncPanel'); p.open = true; try { p.scrollIntoView({behavior: 'smooth', block: 'center'}); } catch (e) {} });
+$('syncConnectBtn').addEventListener('click', syncConnect);
+$('syncUrl').addEventListener('keydown', ev => { if (ev.key === 'Enter'){ ev.preventDefault(); syncConnect(); } });
+$('syncNowBtn').addEventListener('click', () => syncNow(true));
+$('syncOffBtn').addEventListener('click', syncDisconnect);
+$('syncCopyBtn').addEventListener('click', () => {
+  const done = () => toast('Group link copied. Send it only to people who should share these houses.');
+  try { navigator.clipboard.writeText(SY.url).then(done, () => toast('Could not copy the link.')); } catch (e) { toast('Could not copy the link.'); }
+});
+setInterval(() => { if (SY.url && document.visibilityState === 'visible') syncNow(false); }, 25000);
+window.addEventListener('online', () => syncSoon(500));
+window.addEventListener('focus', () => syncSoon(300));
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') syncSoon(300); });
 
 /* ---------- routing ---------- */
 const routeFromHash = () => { const r = String(location.hash || '').replace('#', ''); return ROUTES.includes(r) ? r : 'entry'; };
@@ -1342,7 +1596,7 @@ function renderAll(){
   $('countLine').textContent = entries.length ? entries.length + (entries.length === 1 ? ' house saved' : ' houses saved') : 'House listings';
   $('storageNote').textContent = mode === 'db'
     ? 'Houses are saved in this page’s database and are there every time you open it.'
-    : mode === 'local' ? 'Houses are saved on this device only. Other phones and computers keep their own separate lists.' : '';
+    : mode === 'local' ? (SY.url ? 'Houses are saved on this device and shared with your group through a Google Sheet.' : 'Houses are saved on this device only. Other phones and computers keep their own separate lists unless you use Group Sync.') : '';
   if (route === 'entry'){ renderEntry(); renderOpts(); }
   else if (route === 'search') renderSearch();
   else renderRemove();
@@ -1770,7 +2024,7 @@ showRoute();
 })();
 
 /* ---------- installable app ---------- */
-const APP_VERSION = '13.0';
+const APP_VERSION = '14.0';
 $('updateBtn').addEventListener('click', async () => {
   /* Forget the saved copy of the app (never the saved houses) and load the newest version. */
   try {
