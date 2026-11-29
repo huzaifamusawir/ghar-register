@@ -503,7 +503,7 @@ details.cats > summary{padding:12px 16px;min-height:48px;display:flex;align-item
   </details>
 
   <p class="foot" id="storageNote"></p>
-  <p class="foot" id="verNote">Property Desk · version 14 · <button id="updateBtn" class="btn btn-small" type="button">Update app</button></p>
+  <p class="foot" id="verNote">Property Desk · version 15 · <button id="updateBtn" class="btn btn-small" type="button">Update app</button></p>
 </div>
 <div id="toast" class="toast" role="status" hidden></div>
 
@@ -1432,8 +1432,16 @@ async function syncJoin(){
   let useRemote = true;
   if (conflicts.size) useRemote = confirm(conflicts.size + (conflicts.size === 1 ? ' house is' : ' houses are') + ' already in the group with different details than on this device.\n\nOK = use the group’s version (recommended)\nCancel = use this device’s version');
   const merged = new Map(local);
-  let dropped = 0;
+  let dropped = 0, droppedHere = 0;
   tomb.forEach(id => { if (merged.has(id) && !remote.has(id)){ merged.delete(id); dropped++; } });
+  /* houses only on this device: new ones of yours, or ones already removed elsewhere before the group existed. Let the person decide. */
+  const onlyHere = [];
+  local.forEach((le, id) => { if (merged.has(id) && !remote.has(id)) onlyHere.push(le); });
+  if (remote.size && onlyHere.length){
+    const names = sortEntries(onlyHere, BK).slice(0, 10).map(e => (e.block || '?') + ' ' + (e.houseNo || '?') + (e.phase ? ' (' + e.phase + ')' : ''));
+    const keep = confirm(onlyHere.length + (onlyHere.length === 1 ? ' house is' : ' houses are') + ' on this device but not in the group:\n' + names.join(', ') + (onlyHere.length > 10 ? ' and ' + (onlyHere.length - 10) + ' more' : '') + '.\n\nThey may be new houses of yours, or houses you already removed on another device.\n\nOK = add them to the group\nCancel = remove them from this device');
+    if (!keep){ onlyHere.forEach(e => merged.delete(e.id)); droppedHere = onlyHere.length; }
+  }
   remote.forEach((re, id) => { if (!merged.has(id) || (useRemote && conflicts.has(id))) merged.set(id, re); });
   SY.snap = {};
   remote.forEach((re, id) => { const s = sigE(re); if (sigE(merged.get(id)) === s) SY.snap[id] = s; });
@@ -1446,7 +1454,7 @@ async function syncJoin(){
   persistLocal(); renderAll();
   SY.since = r.now || 0; SY.joined = true; saveSync();
   const fromGroup = Array.from(remote.keys()).filter(id => !local.has(id)).length;
-  toast('Connected. ' + fromGroup + ' houses came from the group' + (dropped ? ', ' + dropped + ' removed here because they were removed in the group' : '') + '.');
+  toast('Connected. ' + fromGroup + ' houses came from the group' + (dropped ? ', ' + dropped + ' removed here because they were removed in the group' : '') + (droppedHere ? ', ' + droppedHere + ' removed from this device as you chose' : '') + '.');
 }
 
 async function syncPush(){
@@ -2024,7 +2032,7 @@ showRoute();
 })();
 
 /* ---------- installable app ---------- */
-const APP_VERSION = '14.0';
+const APP_VERSION = '15.0';
 $('updateBtn').addEventListener('click', async () => {
   /* Forget the saved copy of the app (never the saved houses) and load the newest version. */
   try {
