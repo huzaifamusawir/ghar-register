@@ -419,6 +419,10 @@ details.cats > summary{padding:12px 16px;min-height:48px;display:flex;align-item
           <button id="clearFilters" class="linkbtn" type="button">Clear filters</button>
         </div>
       </div>
+      <div id="undoBar2" class="banner ok" hidden>
+        <span id="undoText2"></span><span class="sp"></span>
+        <button id="undoBtn2" class="btn btn-small" type="button">Undo</button>
+      </div>
       <ul id="list" class="list"></ul>
     </section>
 
@@ -444,6 +448,17 @@ details.cats > summary{padding:12px 16px;min-height:48px;display:flex;align-item
           <button id="undoBtn" class="btn btn-small" type="button">Undo</button>
         </div>
         <div id="rmResults"></div>
+        <details class="cats" id="dupPanel" style="margin-top:18px">
+          <summary>Clean duplicate houses</summary>
+          <div class="cats-body">
+            <p>Finds houses saved twice, for example once as “9town” and once as “Phase 9 Town” with the same block and house number. For each house the app keeps the copy with more details and removes the extra one. The removals are shared with the group and you can undo right after.</p>
+            <div><button id="dupFindBtn" class="btn" type="button">Find duplicates</button></div>
+            <p id="dupInfo" class="hint"></p>
+            <ul id="dupList" class="hint"></ul>
+            <div><button id="dupRemoveBtn" class="btn btn-danger" type="button" hidden>Remove extra copies</button>
+            <button id="dupUndoBtn" class="btn" type="button" hidden>Undo removal</button></div>
+          </div>
+        </details>
       </div>
     </section>
   </main>
@@ -1424,37 +1439,35 @@ async function syncCall(body, probeUrl){
 /* first time on this device: combine what is here with what the group already has */
 async function syncJoin(){
   const r = await syncCall({op: 'pull', since: 0});
-  const remote = new Map(), tomb = new Set();
-  (r.items || []).forEach(it => { if (it.deleted) tomb.add(it.id); else if (it.e) remote.set(it.id, normDoc(it.id, it.e)); });
-  const local = new Map(entries.map(e => [e.id, e]));
-  const conflicts = new Set();
-  remote.forEach((re, id) => { const le = local.get(id); if (le && sigE(le) !== sigE(re)) conflicts.add(id); });
-  let useRemote = true;
-  if (conflicts.size) useRemote = confirm(conflicts.size + (conflicts.size === 1 ? ' house is' : ' houses are') + ' already in the group with different details than on this device.\n\nOK = use the group’s version (recommended)\nCancel = use this device’s version');
-  const merged = new Map(local);
-  let dropped = 0, droppedHere = 0;
-  tomb.forEach(id => { if (merged.has(id) && !remote.has(id)){ merged.delete(id); dropped++; } });
-  /* houses only on this device: new ones of yours, or ones already removed elsewhere before the group existed. Let the person decide. */
-  const onlyHere = [];
-  local.forEach((le, id) => { if (merged.has(id) && !remote.has(id)) onlyHere.push(le); });
-  if (remote.size && onlyHere.length){
-    const names = sortEntries(onlyHere, BK).slice(0, 10).map(e => (e.block || '?') + ' ' + (e.houseNo || '?') + (e.phase ? ' (' + e.phase + ')' : ''));
-    const keep = confirm(onlyHere.length + (onlyHere.length === 1 ? ' house is' : ' houses are') + ' on this device but not in the group:\n' + names.join(', ') + (onlyHere.length > 10 ? ' and ' + (onlyHere.length - 10) + ' more' : '') + '.\n\nThey may be new houses of yours, or houses you already removed on another device.\n\nOK = add them to the group\nCancel = remove them from this device');
-    if (!keep){ onlyHere.forEach(e => merged.delete(e.id)); droppedHere = onlyHere.length; }
+  const remote = new Map();
+  (r.items || []).forEach(it => { if (!it.deleted && it.e) remote.set(it.id, normDoc(it.id, it.e)); });
+  if (remote.size){
+    /* the group already has houses: this device takes the group's list and drops what only it had */
+    const onlyHere = entries.filter(e => !remote.has(e.id)).length;
+    if (onlyHere && !confirm('This group already has ' + remote.size + ' houses.\n\nThe ' + onlyHere + ' houses that are saved only on this device will be REMOVED, and the group’s houses will be shown instead.\n\nOK = join the group\nCancel = do not join')){
+      Object.assign(SY, {url: '', since: 0, snap: {}, optsSig: '', joined: false, last: null});
+      saveSync(); setSyncState('off'); renderAll(); setXl('none'); restoreExcelConnection();
+      toast('Not connected. The houses on this device were not changed.');
+      throw Object.assign(new Error('cancelled'), {name: 'SyncStop'});
+    }
+    entries = Array.from(remote.values());
+    SY.snap = {}; remote.forEach((re, id) => { SY.snap[id] = sigE(re); });
+    if (r.settings){ const ro = readOpts(r.settings); opts = ro; SY.optsSig = sigOpts(ro); } else SY.optsSig = '';
+    persistLocal(); renderAll();
+    SY.since = r.now || 0; SY.joined = true; saveSync();
+    toast('Connected. ' + remote.size + ' houses came from the group' + (onlyHere ? '; ' + onlyHere + ' houses that were only on this device were removed' : '') + '.');
+    return;
   }
-  remote.forEach((re, id) => { if (!merged.has(id) || (useRemote && conflicts.has(id))) merged.set(id, re); });
+  /* the group is empty: this is the first device, so its houses become the group's houses */
   SY.snap = {};
-  remote.forEach((re, id) => { const s = sigE(re); if (sigE(merged.get(id)) === s) SY.snap[id] = s; });
   if (r.settings){
     const ro = readOpts(r.settings), custom = sigOpts(opts) !== sigOpts(readOpts(null));
     opts = custom ? mergeOpts(ro, opts) : ro;
     SY.optsSig = sigOpts(ro);
   } else SY.optsSig = '';
-  entries = Array.from(merged.values());
   persistLocal(); renderAll();
   SY.since = r.now || 0; SY.joined = true; saveSync();
-  const fromGroup = Array.from(remote.keys()).filter(id => !local.has(id)).length;
-  toast('Connected. ' + fromGroup + ' houses came from the group' + (dropped ? ', ' + dropped + ' removed here because they were removed in the group' : '') + (droppedHere ? ', ' + droppedHere + ' removed from this device as you chose' : '') + '.');
+  toast('Connected. The ' + entries.length + ' houses on this device are now shared with the group.');
 }
 
 async function syncPush(){
@@ -1585,6 +1598,7 @@ function go(r){
   showRoute();
 }
 function showRoute(){
+  confirmRm = null; $('undoBar2').hidden = true;
   ROUTES.forEach(r => { $('page-' + r).hidden = r !== route; });
   document.querySelectorAll('.tab').forEach(a => {
     if (a.dataset.route === route) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
@@ -1809,8 +1823,11 @@ function houseCard(e, kind){
         ? [h('button', {class: 'btn btn-danger', type: 'button', onclick: () => doRemove(e), text: 'Yes, remove permanently'}),
            h('button', {class: 'btn', type: 'button', onclick: () => { confirmRm = null; renderRemove(); }, text: 'Cancel'})]
         : [h('button', {class: 'btn btn-danger', type: 'button', onclick: () => { confirmRm = e.id; renderRemove(); }, text: 'Remove this house'})])
-    : [h('button', {class: 'btn btn-small', type: 'button', onclick: () => startEdit(e), text: 'Edit'}),
-       h('button', {class: 'btn btn-small', type: 'button', onclick: () => { confirmRm = null; $('rmNo').value = e.houseNo; fillSelect($('rmBlock'), BK, 'All blocks'); $('rmBlock').value = e.block; go('remove'); }, text: 'Remove'})];
+    : (confirmRm === e.id
+        ? [h('button', {class: 'btn btn-danger', type: 'button', onclick: () => doRemoveHere(e), text: 'Yes, remove permanently'}),
+           h('button', {class: 'btn btn-small', type: 'button', onclick: () => { confirmRm = null; keepScroll(renderList); }, text: 'Cancel'})]
+        : [h('button', {class: 'btn btn-small', type: 'button', onclick: () => startEdit(e), text: 'Edit'}),
+           h('button', {class: 'btn btn-small', type: 'button', onclick: () => { confirmRm = e.id; keepScroll(renderList); }, text: 'Remove'})]);
   return h('li', {class: 'item'},
     h('div', {class: 'item-head'},
       h('div', {class: 'item-id'},
@@ -1911,7 +1928,7 @@ async function doRemove(e){
 async function onUndo(){
   if (!lastRemoved) return;
   const r = lastRemoved; lastRemoved = null;
-  try { await api.save(r.id, r.data); $('undoBar').hidden = true; toast('House ' + r.data.houseNo + ' is back.'); }
+  try { await api.save(r.id, r.data); $('undoBar').hidden = true; $('undoBar2').hidden = true; toast('House ' + r.data.houseNo + ' is back.'); }
   catch (err){ lastRemoved = r; fail(err); }
 }
 
@@ -1970,6 +1987,66 @@ makeCombo('unitSel', 'Unit', [['marla', 'Marla'], ['kanal', 'Kanal']]);
 makeCombo('ctypeSel', 'Select or type contact type');
 makeCombo('commSel', 'Select or type commission');
 
+function keepScroll(fn){ const y = window.scrollY; fn(); try { window.scrollTo(0, y); } catch (x) {} }
+async function doRemoveHere(e){
+  confirmRm = null;
+  const y = window.scrollY;
+  try {
+    await api.remove(e.id);
+    lastRemoved = {id: e.id, data: clone(e)};
+    $('undoText2').textContent = 'House ' + e.houseNo + ' (' + (e.phase ? e.phase + ', ' : '') + 'Block ' + e.block + ') was removed.';
+    $('undoBar2').hidden = false; $('undoBar').hidden = true;
+  } catch (err){ fail(err); }
+  renderList(); try { window.scrollTo(0, y); } catch (x) {}
+}
+
+/* duplicate cleaner */
+let dupPlan = [], dupUndo = null;
+const phaseNorm = p => String(p || '').toLowerCase().replace(/phase/g, '').replace(/[^a-z0-9]/g, '');
+const fillScore = e => ['phone', 'name', 'demand', 'size', 'notes', 'design', 'cond', 'ctype', 'comm', 'accRaw']
+  .reduce((n, k) => n + (e[k] == null || e[k] === '' ? 0 : 1), 0) + (e.acc && Object.keys(e.acc).length ? 1 : 0) + (e.props && e.props.length ? 1 : 0);
+function findDuplicates(){
+  const groups = new Map();
+  entries.forEach(e => {
+    if (!houseNorm(e.houseNo)) return;
+    const k = phaseNorm(e.phase) + '|' + String(e.block || '').trim().toUpperCase() + '|' + houseNorm(e.houseNo);
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(e);
+  });
+  dupPlan = [];
+  groups.forEach(g => {
+    if (g.length < 2) return;
+    g.sort((a, b) => fillScore(b) - fillScore(a) || (/phase/i.test(b.phase || '') ? 1 : 0) - (/phase/i.test(a.phase || '') ? 1 : 0) || (b.at || 0) - (a.at || 0));
+    dupPlan.push({keep: g[0], drop: g.slice(1)});
+  });
+  return dupPlan;
+}
+function renderDup(msg){
+  const n = dupPlan.reduce((s, p) => s + p.drop.length, 0);
+  $('dupInfo').textContent = msg || (!dupPlan.length ? 'No duplicate houses found.' : n + ' extra copies found (' + dupPlan.length + ' houses are saved more than once).');
+  $('dupList').replaceChildren(...dupPlan.slice(0, 8).map(p => h('li', {text: 'House ' + p.keep.houseNo + ', Block ' + p.keep.block + ': keep “' + (p.keep.phase || 'no phase') + '”, remove “' + p.drop.map(d => d.phase || 'no phase').join('”, “') + '”'})));
+  $('dupRemoveBtn').hidden = !n; $('dupRemoveBtn').textContent = 'Remove ' + n + ' extra copies';
+  $('dupUndoBtn').hidden = !dupUndo;
+}
+async function dupRemove(){
+  const list = dupPlan.flatMap(p => p.drop);
+  if (!list.length) return;
+  if (!confirm('Remove ' + list.length + ' extra copies?\n\nFor every house the copy with more details is kept. You can undo right after.')) return;
+  const ids = new Set(list.map(e => e.id));
+  try {
+    if (mode === 'db'){ for (const e of list) await DB.doc('houses/' + e.id).delete(); }
+    else { entries = entries.filter(x => !ids.has(x.id)); lsSet(LS_NEEDS, '1'); list.forEach(e => markPend(e.id, null)); persistLocal(); renderAll(); syncSoon(); await writeConnectedExcel(); }
+    dupUndo = list.map(e => clone(e)); dupPlan = [];
+    renderDup(list.length + ' extra copies were removed.');
+  } catch (err){ fail(err); }
+}
+async function dupRestore(){
+  if (!dupUndo) return;
+  const list = dupUndo; dupUndo = null;
+  try { for (const e of list) await api.save(e.id, e); renderDup(list.length + ' houses are back.'); }
+  catch (err){ dupUndo = list; fail(err); }
+}
+
 /* ---------- wiring ---------- */
 document.querySelectorAll('.tab').forEach(a => a.addEventListener('click', ev => { ev.preventDefault(); go(a.dataset.route); }));
 window.addEventListener('hashchange', () => { const r = routeFromHash(); if (r !== route){ route = r; showRoute(); } });
@@ -2018,6 +2095,10 @@ $('clearFilters').addEventListener('click', () => { sf = {q: '', block: '', cond
 $('rmNo').addEventListener('input', () => { confirmRm = null; renderRemove(); });
 $('rmBlock').addEventListener('change', () => { confirmRm = null; renderRemove(); });
 $('undoBtn').addEventListener('click', onUndo);
+$('undoBtn2').addEventListener('click', onUndo);
+$('dupFindBtn').addEventListener('click', () => { dupUndo = null; findDuplicates(); renderDup(); });
+$('dupRemoveBtn').addEventListener('click', dupRemove);
+$('dupUndoBtn').addEventListener('click', dupRestore);
 
 buildAccGrid();
 setVal('unitSel', 'marla');
