@@ -264,6 +264,7 @@ details.cats > summary{padding:12px 16px;min-height:48px;display:flex;align-item
           <div class="f">
             <label class="lbl" for="phaseSel">Phase</label>
             <select id="phaseSel"></select>
+            <span class="err" id="err-phaseSel" role="alert"></span>
           </div>
           <div class="f">
             <label class="lbl" for="blockSel">Block</label>
@@ -405,6 +406,7 @@ details.cats > summary{padding:12px 16px;min-height:48px;display:flex;align-item
           <input id="q" type="search" placeholder="House number, name, phone, notes…" autocomplete="off">
         </div>
         <div class="grid">
+          <div class="f"><label class="lbl" for="fPhase">Phase</label><select id="fPhase"></select></div>
           <div class="f"><label class="lbl" for="fBlock">Block</label><select id="fBlock"></select></div>
           <div class="f"><label class="lbl" for="fCond">Condition</label>
             <select id="fCond"><option value="">All conditions</option><option value="new">Brand New</option><option value="used">Used</option></select></div>
@@ -518,7 +520,7 @@ details.cats > summary{padding:12px 16px;min-height:48px;display:flex;align-item
   </details>
 
   <p class="foot" id="storageNote"></p>
-  <p class="foot" id="verNote">Property Desk · version 15 · <button id="updateBtn" class="btn btn-small" type="button">Update app</button></p>
+  <p class="foot" id="verNote">Property Desk · version 17 · <button id="updateBtn" class="btn btn-small" type="button">Update app</button></p>
 </div>
 <div id="toast" class="toast" role="status" hidden></div>
 
@@ -540,10 +542,16 @@ const ACC = [
   {k: 'store', label: 'Storerooms', one: 'Storeroom', many: 'Storerooms'}
 ];
 const DEFAULT_OPTS = {
-  phases: ['Phase 1', 'Phase 2', 'Phase 3', 'Phase 4', 'Phase 6', 'Phase 7', 'Phase 8', 'Phase 9 Town'],
+  phases: ['Phase 1', 'Phase 2', 'Phase 3', 'Phase 4', 'Phase 6', 'Phase 7', 'Phase 8', '9 Town'],
   designs: ['Modern', 'Victorian', 'Spanish', 'Mohsin Design'],
   blocks: ['A', 'B', 'C', 'D', 'E'],
   props: ['Furnished', 'Semi Furnished', 'Facing Park', 'Corner', 'Basement', 'Double Height Lobby']
+};
+const HIDDEN_PHASES = ['phase 9 town'];   /* this name is no longer offered; "9 Town" is used instead */
+const cleanPhases = a => {
+  const out = a.filter(x => !HIDDEN_PHASES.includes(String(x).trim().toLowerCase()));
+  if (out.length < a.length && !out.some(x => /^9\s*town$/i.test(String(x).trim()))) out.push('9 Town');
+  return out;
 };
 const EXCLUSIVE = [['Furnished', 'Semi Furnished']];
 const HEAD = ['Date', 'Phase', 'Block', 'House No.', 'Condition', 'Design', 'Size', 'Accommodations', 'Properties', 'Contact Type',
@@ -650,6 +658,7 @@ function hayOf(e){
   ].join(' '));
 }
 function matches(e, f){
+  if (f.phase && e.phase !== f.phase) return false;
   if (f.block && e.block !== f.block) return false;
   if (f.cond && e.cond !== f.cond) return false;
   if (f.prop && !(e.props || []).includes(f.prop)) return false;
@@ -665,9 +674,19 @@ function matches(e, f){
     q = q.replace(bm[0], ' ').trim();
   }
   const toks = q.split(' ').filter(Boolean);
-  if (toks.length){ const h = hayOf(e); if (!toks.every(t => h.includes(t))) return false; }
+  if (toks.length){
+    const h = hayOf(e);
+    for (let i = 0; i < toks.length; i++){
+      const t = toks[i];
+      if (/^\d{1,6}[a-z]?$/.test(t) && !UNIT_WORDS.test(toks[i + 1] || '')){
+        if (!houseParts(e).some(p => p.startsWith(t))) return false;   /* "75" finds house 75, 75A, 33+75 - not phone numbers */
+      } else if (!h.includes(t)) return false;
+    }
+  }
   return true;
 }
+const UNIT_WORDS = /^(marla|marlas|kanal|kanals|lakh|lakhs|lac|lacs|bed|beds|bedroom|bedrooms|room|rooms|year|years|yr|yrs)$/;
+const houseParts = e => { const n = String(e.houseNo || '').toLowerCase(); return [n.replace(/\s+/g, '')].concat(n.split(/[^a-z0-9]+/).filter(Boolean)); };
 
 function excelRow(e){
   return [
@@ -728,7 +747,7 @@ const ROUTES = ['entry', 'search', 'remove'];
 const LS_E = 'gharRegister.v3.entries', LS_O = 'gharRegister.v3.opts';
 let entries = [], opts = clone(DEFAULT_OPTS), mode = 'loading', DB = null, DL = null, BK = [], PK = [], PH = [], DS = [], CK = [], CT = [], CM = [];
 let route = 'entry', editingId = null, saving = false, loaded = false, dupId = null;
-let sf = {q: '', block: '', cond: '', prop: '', band: '', big: false}, limit = PAGE;
+let sf = {q: '', phase: '', block: '', cond: '', prop: '', band: '', big: false}, limit = PAGE;
 let confirmRm = null, lastRemoved = null, toastT = null, optsQueue = Promise.resolve(), propsKey = '';
 const form = {props: []};
 
@@ -784,7 +803,7 @@ function refreshDerived(){
   entries.forEach(e => {
     add(e.block, opts.blocks, eb);
     e.props.forEach(p => add(p, opts.props, ep));
-    add(e.phase, opts.phases, eph);
+    if (!HIDDEN_PHASES.includes(String(e.phase || '').trim().toLowerCase())) add(e.phase, opts.phases, eph);
     add(e.design, opts.designs, eds);
     add(e.cond, Object.keys(COND), eck);
     add(e.ctype, CTYPES, ect);
@@ -1296,7 +1315,7 @@ $('importFile').addEventListener('change', e => { const f = e.target.files && e.
 function readOpts(d){
   const ok = a => Array.isArray(a) && a.length ? a.filter(x => typeof x === 'string' && x.trim()) : null;
   return {blocks: (d && ok(d.blocks)) || clone(DEFAULT_OPTS.blocks), props: (d && ok(d.props)) || clone(DEFAULT_OPTS.props),
-    phases: (d && ok(d.phases)) || clone(DEFAULT_OPTS.phases), designs: (d && ok(d.designs)) || clone(DEFAULT_OPTS.designs)};
+    phases: cleanPhases((d && ok(d.phases)) || clone(DEFAULT_OPTS.phases)), designs: (d && ok(d.designs)) || clone(DEFAULT_OPTS.designs)};
 }
 function persistLocal(){
   try { localStorage.setItem(LS_E, JSON.stringify(entries)); localStorage.setItem(LS_O, JSON.stringify(opts)); } catch (e) {}
@@ -1749,7 +1768,7 @@ function resetForm(keepBlock){
   ACC.forEach(a => { $('acc-' + a.k).value = ''; });
   $('accRawFld').hidden = true;
   $('propsMs').open = false;
-  editingId = null; hideDup(); setErr('blockSel', '');
+  editingId = null; hideDup(); setErr('blockSel', ''); setErr('phaseSel', '');
   renderEntry();
   setVal('blockSel', b); setVal('phaseSel', ph);
   $('dateIn').value = dt || todayStr();
@@ -1783,8 +1802,10 @@ async function onSave(force){
   if (saving) return;
   if (mode === 'loading'){ toast('Please wait, houses are still loading.'); return; }
   const d = collect();
+  setErr('phaseSel', d.phase ? '' : 'Select a phase.');
   setErr('houseNo', d.houseNo ? '' : 'Enter the house number.');
   setErr('blockSel', d.block ? '' : 'Select a block.');
+  if (!d.phase){ $('phaseSel').focus(); return; }
   if (!d.houseNo){ $('houseNo').focus(); return; }
   if (!d.block){ $('blockSel').focus(); return; }
   const id = houseId(d.block, d.houseNo, d.phase);
@@ -1852,6 +1873,7 @@ function houseCard(e, kind){
 
 /* search page */
 function renderSearch(){
+  fillSelect($('fPhase'), PH, 'All phases'); $('fPhase').value = PH.includes(sf.phase) ? sf.phase : '';
   fillSelect($('fBlock'), BK, 'All blocks'); $('fBlock').value = BK.includes(sf.block) ? sf.block : '';
   fillSelect($('fProp'), PK, 'All properties'); $('fProp').value = PK.includes(sf.prop) ? sf.prop : '';
   const cs = [['new', COND.new], ['used', COND.used]].concat(CK.map(c => [c, c]));
@@ -1868,7 +1890,7 @@ function renderList(){
   ul.replaceChildren();
   if (mode === 'loading'){ ul.append(h('li', {class: 'empty'}, h('p', {class: 'strong', text: 'Loading houses…'}))); $('resultCount').textContent = ''; return; }
   const rows = sortEntries(entries.filter(e => matches(e, sf)), BK);
-  const any = sf.q || sf.block || sf.cond || sf.prop || sf.band || sf.big;
+  const any = sf.q || sf.phase || sf.block || sf.cond || sf.prop || sf.band || sf.big;
   $('resultCount').textContent = 'Showing ' + rows.length + ' of ' + entries.length + ' houses';
   $('clearFilters').hidden = !any;
   if (!rows.length){
@@ -2060,6 +2082,7 @@ $('dupYes').addEventListener('click', () => onSave(true));
 $('dupNo').addEventListener('click', hideDup);
 ['houseNo', 'blockSel'].forEach(id => $(id).addEventListener('input', () => { setErr(id, ''); hideDup(); }));
 $('blockSel').addEventListener('change', () => { setErr('blockSel', ''); hideDup(); });
+['input', 'change'].forEach(ev => $('phaseSel').addEventListener(ev, () => { setErr('phaseSel', ''); hideDup(); }));
 function syncAge(){
   const used = getVal('condSel') === 'used';
   $('ageFld').hidden = !used;
@@ -2088,10 +2111,11 @@ $('propOwn').addEventListener('keydown', e => { if (e.key === 'Enter'){ e.preven
 $('newBlock').addEventListener('keydown', e => { if (e.key === 'Enter'){ e.preventDefault(); addOpt('blocks', 'newBlock'); } });
 $('newProp').addEventListener('keydown', e => { if (e.key === 'Enter'){ e.preventDefault(); addOpt('props', 'newProp'); } });
 $('q').addEventListener('input', e => { sf.q = e.target.value; limit = PAGE; renderList(); });
+$('fPhase').addEventListener('change', e => { sf.phase = e.target.value; limit = PAGE; renderList(); });
 $('fBlock').addEventListener('change', e => { sf.block = e.target.value; limit = PAGE; renderList(); });
 $('fCond').addEventListener('change', e => { sf.cond = e.target.value; limit = PAGE; renderList(); });
 $('fProp').addEventListener('change', e => { sf.prop = e.target.value; limit = PAGE; renderList(); });
-$('clearFilters').addEventListener('click', () => { sf = {q: '', block: '', cond: '', prop: '', band: '', big: false}; $('q').value = ''; limit = PAGE; renderSearch(); });
+$('clearFilters').addEventListener('click', () => { sf = {q: '', phase: '', block: '', cond: '', prop: '', band: '', big: false}; $('q').value = ''; limit = PAGE; renderSearch(); });
 $('rmNo').addEventListener('input', () => { confirmRm = null; renderRemove(); });
 $('rmBlock').addEventListener('change', () => { confirmRm = null; renderRemove(); });
 $('undoBtn').addEventListener('click', onUndo);
@@ -2113,7 +2137,7 @@ showRoute();
 })();
 
 /* ---------- installable app ---------- */
-const APP_VERSION = '15.0';
+const APP_VERSION = '17.0';
 $('updateBtn').addEventListener('click', async () => {
   /* Forget the saved copy of the app (never the saved houses) and load the newest version. */
   try {
