@@ -15,7 +15,14 @@
 <meta name="apple-mobile-web-app-title" content="Property Desk">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@700&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
-<style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style>
+<style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}.pic-btn{padding:0;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:none;cursor:pointer;display:block;width:100%}
+.pic-btn img{display:block;width:100%;max-height:220px;object-fit:cover}
+.pic-prev{display:block;max-width:100%;max-height:200px;border-radius:10px;border:1px solid var(--line)}
+.pic-viewer{position:fixed;inset:0;z-index:80;background:rgba(0,0,0,.9);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:12px}
+.pic-viewer[hidden]{display:none}
+.pic-viewer img{max-width:100%;max-height:82vh;border-radius:8px}
+label.btn{display:inline-flex;align-items:center;justify-content:center;cursor:pointer}
+</style>
 </head>
 <body>
 
@@ -346,6 +353,17 @@ details.cats > summary{padding:12px 16px;min-height:48px;display:flex;align-item
           <textarea id="notesIn" rows="2"></textarea>
         </div>
 
+        <div class="f" id="picFld">
+          <span class="lbl">Elevation picture</span>
+          <div id="picPrev" hidden><img id="picImg" class="pic-prev" alt="Elevation picture preview"></div>
+          <div class="inline">
+            <label class="btn" for="picFile" id="picAddLbl">Add picture</label>
+            <button id="picDel" class="btn btn-danger" type="button" hidden>Remove picture</button>
+          </div>
+          <input id="picFile" type="file" accept="image/*" hidden>
+          <span class="hint">The picture is kept on this device only. It is not shared through the group.</span>
+        </div>
+
         <div id="dupWarn" class="banner warn" hidden>
           <span id="dupText"></span><span class="sp"></span>
           <button id="dupYes" class="btn btn-small btn-danger" type="button">Replace it</button>
@@ -407,6 +425,7 @@ details.cats > summary{padding:12px 16px;min-height:48px;display:flex;align-item
         </div>
         <div class="grid">
           <div class="f"><label class="lbl" for="fPhase">Phase</label><select id="fPhase"></select></div>
+          <div class="f"><label class="lbl" for="fSize">Size</label><select id="fSize"></select></div>
           <div class="f"><label class="lbl" for="fBlock">Block</label><select id="fBlock"></select></div>
           <div class="f"><label class="lbl" for="fCond">Condition</label>
             <select id="fCond"><option value="">All conditions</option><option value="new">Brand New</option><option value="used">Used</option></select></div>
@@ -520,7 +539,7 @@ details.cats > summary{padding:12px 16px;min-height:48px;display:flex;align-item
   </details>
 
   <p class="foot" id="storageNote"></p>
-  <p class="foot" id="verNote">Property Desk · version 17 · <button id="updateBtn" class="btn btn-small" type="button">Update app</button></p>
+  <p class="foot" id="verNote">Property Desk · version 19 · <button id="updateBtn" class="btn btn-small" type="button">Update app</button></p>
 </div>
 <div id="toast" class="toast" role="status" hidden></div>
 
@@ -553,6 +572,9 @@ const cleanPhases = a => {
   if (out.length < a.length && !out.some(x => /^9\s*town$/i.test(String(x).trim()))) out.push('9 Town');
   return out;
 };
+const HIDDEN_PROPS = ['incomplete', 'greystructure', 'graystructure', 'solarsystem'];   /* no longer offered as properties */
+const propKey = p => String(p || '').toLowerCase().replace(/[^a-z]/g, '');
+const cleanProps = a => a.filter(p => !HIDDEN_PROPS.includes(propKey(p)));
 const EXCLUSIVE = [['Furnished', 'Semi Furnished']];
 const HEAD = ['Date', 'Phase', 'Block', 'House No.', 'Condition', 'Design', 'Size', 'Accommodations', 'Properties', 'Contact Type',
   'Contact Name', 'Phone Number', 'Demand (Lacs)', 'Notes / Additional Contact'];
@@ -659,6 +681,7 @@ function hayOf(e){
 }
 function matches(e, f){
   if (f.phase && e.phase !== f.phase) return false;
+  if (f.size && marlaOf(e) !== Number(f.size)) return false;
   if (f.block && e.block !== f.block) return false;
   if (f.cond && e.cond !== f.cond) return false;
   if (f.prop && !(e.props || []).includes(f.prop)) return false;
@@ -747,7 +770,7 @@ const ROUTES = ['entry', 'search', 'remove'];
 const LS_E = 'gharRegister.v3.entries', LS_O = 'gharRegister.v3.opts';
 let entries = [], opts = clone(DEFAULT_OPTS), mode = 'loading', DB = null, DL = null, BK = [], PK = [], PH = [], DS = [], CK = [], CT = [], CM = [];
 let route = 'entry', editingId = null, saving = false, loaded = false, dupId = null;
-let sf = {q: '', phase: '', block: '', cond: '', prop: '', band: '', big: false}, limit = PAGE;
+let sf = {q: '', phase: '', size: '', block: '', cond: '', prop: '', band: '', big: false}, limit = PAGE;
 let confirmRm = null, lastRemoved = null, toastT = null, optsQueue = Promise.resolve(), propsKey = '';
 const form = {props: []};
 
@@ -802,7 +825,7 @@ function refreshDerived(){
   const add = (v, known, out) => { if (v && !known.includes(v) && !out.includes(v)) out.push(v); };
   entries.forEach(e => {
     add(e.block, opts.blocks, eb);
-    e.props.forEach(p => add(p, opts.props, ep));
+    e.props.forEach(p => { if (!HIDDEN_PROPS.includes(propKey(p))) add(p, opts.props, ep); });
     if (!HIDDEN_PHASES.includes(String(e.phase || '').trim().toLowerCase())) add(e.phase, opts.phases, eph);
     add(e.design, opts.designs, eds);
     add(e.cond, Object.keys(COND), eck);
@@ -1314,7 +1337,7 @@ $('importFile').addEventListener('change', e => { const f = e.target.files && e.
 /* ---------- storage ---------- */
 function readOpts(d){
   const ok = a => Array.isArray(a) && a.length ? a.filter(x => typeof x === 'string' && x.trim()) : null;
-  return {blocks: (d && ok(d.blocks)) || clone(DEFAULT_OPTS.blocks), props: (d && ok(d.props)) || clone(DEFAULT_OPTS.props),
+  return {blocks: (d && ok(d.blocks)) || clone(DEFAULT_OPTS.blocks), props: cleanProps((d && ok(d.props)) || clone(DEFAULT_OPTS.props)),
     phases: cleanPhases((d && ok(d.phases)) || clone(DEFAULT_OPTS.phases)), designs: (d && ok(d.designs)) || clone(DEFAULT_OPTS.designs)};
 }
 function persistLocal(){
@@ -1769,6 +1792,7 @@ function resetForm(keepBlock){
   $('accRawFld').hidden = true;
   $('propsMs').open = false;
   editingId = null; hideDup(); setErr('blockSel', ''); setErr('phaseSel', '');
+  picPending = undefined; renderPicField();
   renderEntry();
   setVal('blockSel', b); setVal('phaseSel', ph);
   $('dateIn').value = dt || todayStr();
@@ -1793,6 +1817,7 @@ function startEdit(e){
   $('demandIn').value = e.demand == null ? '' : String(e.demand);
   $('notesIn').value = e.notes || '';
   editingId = e.id; hideDup();
+  picPending = undefined; renderPicField();
   ['houseNo', 'blockSel'].forEach(id => setErr(id, ''));
   renderEntry(); syncProps();
   $('houseNo').focus();
@@ -1823,6 +1848,10 @@ async function onSave(force){
   try {
     await api.save(id, d);
     if (editingId && editingId !== id) await api.remove(editingId);
+    if (picPending) { await picPut(id, picPending); if (editingId && editingId !== id) await picRemove(editingId); }
+    else if (picPending === null) await picRemove(id);
+    else if (editingId && editingId !== id){ const old = PICS.get(editingId); if (old) await picPut(id, old); await picRemove(editingId); }   /* the picture follows the house when its number, block or phase is changed */
+    else if (!editingId && PICS.has(id)) await picRemove(id);   /* a new house never inherits an old picture */
     ok = true;
   } catch (err){ fail(err); }
   saving = false; $('saveBtn').disabled = false;
@@ -1856,6 +1885,7 @@ function houseCard(e, kind){
         e.phase ? h('span', {class: 'tag', text: e.phase}) : null,
         e.block ? h('span', {class: 'pill-static'}, dot(e.block), 'Block ' + e.block) : null),
       dem ? h('span', {class: 'item-price', text: dem}) : null),
+    picThumb(e),
     (size || e.cond || e.design || dtx) ? h('div', {class: 'meta'},
       dtx ? h('span', {class: 'tag mono', text: dtx}) : null,
       size ? h('span', {class: 'tag mono', text: size}) : null,
@@ -1874,6 +1904,9 @@ function houseCard(e, kind){
 /* search page */
 function renderSearch(){
   fillSelect($('fPhase'), PH, 'All phases'); $('fPhase').value = PH.includes(sf.phase) ? sf.phase : '';
+  const szs = Array.from(new Set(entries.map(marlaOf).filter(m => m != null).concat([5, 6, 7, 8, 9, 10]))).sort((a, b) => a - b);
+  $('fSize').replaceChildren(h('option', {value: '', text: 'All sizes'}), ...szs.map(m => h('option', {value: String(m), text: m >= 20 && m % 20 === 0 ? (m / 20) + ' Kanal' : trimNum(m) + ' Marla'})));
+  $('fSize').value = szs.map(String).includes(sf.size) ? sf.size : '';
   fillSelect($('fBlock'), BK, 'All blocks'); $('fBlock').value = BK.includes(sf.block) ? sf.block : '';
   fillSelect($('fProp'), PK, 'All properties'); $('fProp').value = PK.includes(sf.prop) ? sf.prop : '';
   const cs = [['new', COND.new], ['used', COND.used]].concat(CK.map(c => [c, c]));
@@ -1890,7 +1923,7 @@ function renderList(){
   ul.replaceChildren();
   if (mode === 'loading'){ ul.append(h('li', {class: 'empty'}, h('p', {class: 'strong', text: 'Loading houses…'}))); $('resultCount').textContent = ''; return; }
   const rows = sortEntries(entries.filter(e => matches(e, sf)), BK);
-  const any = sf.q || sf.phase || sf.block || sf.cond || sf.prop || sf.band || sf.big;
+  const any = sf.q || sf.phase || sf.size || sf.block || sf.cond || sf.prop || sf.band || sf.big;
   $('resultCount').textContent = 'Showing ' + rows.length + ' of ' + entries.length + ' houses';
   $('clearFilters').hidden = !any;
   if (!rows.length){
@@ -2069,6 +2102,48 @@ async function dupRestore(){
   catch (err){ dupUndo = list; fail(err); }
 }
 
+/* ---------- elevation pictures: saved on this device (IndexedDB), compressed to roughly 100 KB ---------- */
+const PICS = new Map();
+let picPending;   /* undefined = unchanged, null = removed, text = new picture */
+const picDb = new Promise(ok => { try { const r = indexedDB.open('gharRegisterPics', 1); r.onupgradeneeded = () => r.result.createObjectStore('pics'); r.onsuccess = () => ok(r.result); r.onerror = () => ok(null); } catch (x) { ok(null); } });
+async function picTx(mode, fn){
+  const d = await picDb; if (!d) return null;
+  return new Promise(ok => { try { const t = d.transaction('pics', mode); fn(t.objectStore('pics')); t.oncomplete = () => ok(true); t.onerror = t.onabort = () => ok(null); } catch (x) { ok(null); } });
+}
+async function picLoadAll(){
+  const d = await picDb; if (!d) return;
+  await new Promise(ok => { try { const t = d.transaction('pics'); const c = t.objectStore('pics').openCursor(); c.onsuccess = () => { const cur = c.result; if (cur){ PICS.set(cur.key, cur.value); cur.continue(); } }; t.oncomplete = t.onerror = () => ok(); } catch (x) { ok(); } });
+  if (route === 'search') renderList();
+}
+const picPut = (id, url) => { PICS.set(id, url); return picTx('readwrite', st => st.put(url, id)); };
+const picRemove = id => { PICS.delete(id); return picTx('readwrite', st => st.delete(id)); };
+function picCompress(file){
+  return new Promise((ok, no) => {
+    const url = URL.createObjectURL(file), img = new Image();
+    img.onload = () => {
+      const k = Math.min(1, 1000 / Math.max(img.width, img.height)), c = document.createElement('canvas');
+      c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url); ok(c.toDataURL('image/jpeg', 0.72));
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); no(new Error('This file is not a picture.')); };
+    img.src = url;
+  });
+}
+function renderPicField(){
+  const cur = picPending !== undefined ? picPending : (editingId ? PICS.get(editingId) : null);
+  $('picPrev').hidden = !cur; if (cur) $('picImg').src = cur;
+  $('picDel').hidden = !cur; $('picAddLbl').textContent = cur ? 'Change picture' : 'Add picture';
+}
+function picThumb(e){
+  const u = PICS.get(e.id);
+  return u ? h('button', {class: 'pic-btn', type: 'button', 'aria-label': 'View picture of house ' + e.houseNo, onclick: () => showPic(u)}, h('img', {src: u, alt: 'Elevation of house ' + e.houseNo})) : null;
+}
+function showPic(u){
+  let v = $('picViewer');
+  if (!v){ v = h('div', {id: 'picViewer', class: 'pic-viewer', onclick: () => { v.hidden = true; }}, h('img', {id: 'picViewerImg', alt: 'Elevation picture'}), h('button', {class: 'btn', type: 'button', text: 'Close'})); document.body.appendChild(v); }
+  $('picViewerImg').src = u; v.hidden = false;
+}
 /* ---------- wiring ---------- */
 document.querySelectorAll('.tab').forEach(a => a.addEventListener('click', ev => { ev.preventDefault(); go(a.dataset.route); }));
 window.addEventListener('hashchange', () => { const r = routeFromHash(); if (r !== route){ route = r; showRoute(); } });
@@ -2112,14 +2187,22 @@ $('newBlock').addEventListener('keydown', e => { if (e.key === 'Enter'){ e.preve
 $('newProp').addEventListener('keydown', e => { if (e.key === 'Enter'){ e.preventDefault(); addOpt('props', 'newProp'); } });
 $('q').addEventListener('input', e => { sf.q = e.target.value; limit = PAGE; renderList(); });
 $('fPhase').addEventListener('change', e => { sf.phase = e.target.value; limit = PAGE; renderList(); });
+$('fSize').addEventListener('change', e => { sf.size = e.target.value; limit = PAGE; renderList(); });
 $('fBlock').addEventListener('change', e => { sf.block = e.target.value; limit = PAGE; renderList(); });
 $('fCond').addEventListener('change', e => { sf.cond = e.target.value; limit = PAGE; renderList(); });
 $('fProp').addEventListener('change', e => { sf.prop = e.target.value; limit = PAGE; renderList(); });
-$('clearFilters').addEventListener('click', () => { sf = {q: '', phase: '', block: '', cond: '', prop: '', band: '', big: false}; $('q').value = ''; limit = PAGE; renderSearch(); });
+$('clearFilters').addEventListener('click', () => { sf = {q: '', phase: '', size: '', block: '', cond: '', prop: '', band: '', big: false}; $('q').value = ''; limit = PAGE; renderSearch(); });
 $('rmNo').addEventListener('input', () => { confirmRm = null; renderRemove(); });
 $('rmBlock').addEventListener('change', () => { confirmRm = null; renderRemove(); });
 $('undoBtn').addEventListener('click', onUndo);
 $('undoBtn2').addEventListener('click', onUndo);
+$('picFile').addEventListener('change', async ev => {
+  const f = ev.target.files && ev.target.files[0]; ev.target.value = '';
+  if (!f) return;
+  try { picPending = await picCompress(f); renderPicField(); } catch (err){ toast(err.message || 'Could not read this picture.'); }
+});
+$('picDel').addEventListener('click', () => { picPending = null; renderPicField(); });
+picLoadAll();
 $('dupFindBtn').addEventListener('click', () => { dupUndo = null; findDuplicates(); renderDup(); });
 $('dupRemoveBtn').addEventListener('click', dupRemove);
 $('dupUndoBtn').addEventListener('click', dupRestore);
@@ -2137,7 +2220,7 @@ showRoute();
 })();
 
 /* ---------- installable app ---------- */
-const APP_VERSION = '17.0';
+const APP_VERSION = '19.0';
 $('updateBtn').addEventListener('click', async () => {
   /* Forget the saved copy of the app (never the saved houses) and load the newest version. */
   try {
